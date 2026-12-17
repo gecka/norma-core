@@ -1,0 +1,48 @@
+name: KVM Check
+
+on:
+  push:
+    branches:
+      - ci-kvm-check
+
+permissions:
+  contents: read
+
+jobs:
+  kvm:
+    name: KVM on ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Runner hardware
+        run: |
+          uname -a
+          nproc
+          free -h
+          lscpu | grep -iE 'model name|hypervisor|virtualization' || true
+          echo "virtualisation cpu flags: $(grep -cE 'vmx|svm' /proc/cpuinfo || true)"
+
+      - name: KVM before any change
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm"
+          lsmod | grep -E '^kvm' || echo "no kvm module listed"
+          id
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "usable by $(id -un)"; else echo "not usable by $(id -un)"; fi
+
+      - name: kvm-ok
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cpu-checker >/dev/null
+          sudo kvm-ok || true
+
+      - name: Allow the runner user to open /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sleep 1
+          ls -l /dev/kvm || echo "no /dev/kvm"
+
+      - name: Open /dev/kvm as the runner user
+        run: |
+          python3 -c "import fcntl, os; fd = os.open('/dev/kvm', os.O_RDWR); print('KVM API version', fcntl.ioctl(fd, 0xAE00))"
